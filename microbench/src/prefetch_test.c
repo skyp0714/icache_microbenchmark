@@ -13,11 +13,11 @@
 
 
 
-static inline void spin_loop_1000_cycles(void) {
+static inline void spin_loop_10000_cycles(void) {
     // Spin loop for approximately 1000 cycles using a tight loop
     // Each iteration takes approximately 1 cycle on modern CPUs
     asm volatile(
-        "mov $1000, %%eax\n\t"
+        "mov $10000, %%eax\n\t"
         "1:\n\t"
         "dec %%eax\n\t"
         "jnz 1b\n\t"
@@ -227,24 +227,41 @@ int dummy_256_instructions(int x) {
     x += 1375; x ^= 0xDD; x *= 39; return x;
 }
 
-// Place functions in distant sections with 4KB+ spacing
+// Macro to generate test functions with unique sections and alignment
+#define GENERATE_TEST_FUNC(n) \
+    __attribute__((section(".text.test" #n), aligned(4096))) \
+    int test##n(int a) { \
+        return a + n + (a * n) % 7; \
+    }
+
+// Generate 64 test functions
+GENERATE_TEST_FUNC(0)   GENERATE_TEST_FUNC(1)   GENERATE_TEST_FUNC(2)   GENERATE_TEST_FUNC(3)
+GENERATE_TEST_FUNC(4)   GENERATE_TEST_FUNC(5)   GENERATE_TEST_FUNC(6)   GENERATE_TEST_FUNC(7)
+GENERATE_TEST_FUNC(8)   GENERATE_TEST_FUNC(9)   GENERATE_TEST_FUNC(10)  GENERATE_TEST_FUNC(11)
+GENERATE_TEST_FUNC(12)  GENERATE_TEST_FUNC(13)  GENERATE_TEST_FUNC(14)  GENERATE_TEST_FUNC(15)
+GENERATE_TEST_FUNC(16)  GENERATE_TEST_FUNC(17)  GENERATE_TEST_FUNC(18)  GENERATE_TEST_FUNC(19)
+GENERATE_TEST_FUNC(20)  GENERATE_TEST_FUNC(21)  GENERATE_TEST_FUNC(22)  GENERATE_TEST_FUNC(23)
+GENERATE_TEST_FUNC(24)  GENERATE_TEST_FUNC(25)  GENERATE_TEST_FUNC(26)  GENERATE_TEST_FUNC(27)
+GENERATE_TEST_FUNC(28)  GENERATE_TEST_FUNC(29)  GENERATE_TEST_FUNC(30)  GENERATE_TEST_FUNC(31)
+GENERATE_TEST_FUNC(32)  GENERATE_TEST_FUNC(33)  GENERATE_TEST_FUNC(34)  GENERATE_TEST_FUNC(35)
+GENERATE_TEST_FUNC(36)  GENERATE_TEST_FUNC(37)  GENERATE_TEST_FUNC(38)  GENERATE_TEST_FUNC(39)
+GENERATE_TEST_FUNC(40)  GENERATE_TEST_FUNC(41)  GENERATE_TEST_FUNC(42)  GENERATE_TEST_FUNC(43)
+GENERATE_TEST_FUNC(44)  GENERATE_TEST_FUNC(45)  GENERATE_TEST_FUNC(46)  GENERATE_TEST_FUNC(47)
+GENERATE_TEST_FUNC(48)  GENERATE_TEST_FUNC(49)  GENERATE_TEST_FUNC(50)  GENERATE_TEST_FUNC(51)
+GENERATE_TEST_FUNC(52)  GENERATE_TEST_FUNC(53)  GENERATE_TEST_FUNC(54)  GENERATE_TEST_FUNC(55)
+GENERATE_TEST_FUNC(56)  GENERATE_TEST_FUNC(57)  GENERATE_TEST_FUNC(58)  GENERATE_TEST_FUNC(59)
+GENERATE_TEST_FUNC(60)  GENERATE_TEST_FUNC(61)  GENERATE_TEST_FUNC(62)  GENERATE_TEST_FUNC(63)
+
+// Keep the original functions for backward compatibility
 __attribute__((section(".text.bar"), aligned(4096)))
 int bar(int a) {
   return a + 1;
 }
 
-// 4KB padding between functions
-// __attribute__((section(".text.padding1")))
-// static const char padding1[4096] = {0};
-
 __attribute__((section(".text.foo"), aligned(4096)))
 int foo(int a) {
   return a + 1;
 }
-
-// 4KB padding between functions
-// __attribute__((section(".text.padding2")))
-// static const char padding2[4096] = {0};
 
 __attribute__((section(".text.baz"), aligned(4096)))
 int baz(int a) {
@@ -326,12 +343,186 @@ int complex_function(int input) {
     return result;
 }
 
+// Pipeline flushing function with frequent mispredicted branches
+__attribute__((section(".text.frontend_stress"), aligned(4096)))
+int frontend_stress_function(int seed) {
+    volatile int result = seed;
+
+    // Multiple layers of unpredictable branches to cause frequent pipeline flushes
+    for (int outer = 0; outer < 12; outer++) {
+        // Hash the result to create unpredictable branch patterns
+        result = (result * 1103515245 + 12345) ^ (result >> 16);
+
+        // First level: Highly unpredictable branch based on hash
+        if ((result * 0x9E3779B9) & 0x80000000) {
+            result += 0x12345;
+
+            // Nested branch 1
+            if ((result ^ 0xAAAAAAAA) & 0x40000000) {
+                result *= 3;
+
+                // Deep nested branch 1.1
+                if ((result + 0x55555555) & 0x20000000) {
+                    result ^= 0xCCCCCCCC;
+
+                    // Very deep branch 1.1.1
+                    if ((result * 17) & 0x10000000) {
+                        result += 777;
+                    } else {
+                        result -= 333;
+                    }
+                } else {
+                    result <<= 1;
+
+                    // Very deep branch 1.1.2
+                    if ((result ^ 0x33333333) & 0x08000000) {
+                        result |= 0x0F0F0F0F;
+                    } else {
+                        result &= 0xF0F0F0F0;
+                    }
+                }
+            } else {
+                result -= 0x98765;
+
+                // Deep nested branch 1.2
+                if ((result * 0x41C64E6D) & 0x04000000) {
+                    result ^= 0x12345678;
+
+                    // Very deep branch 1.2.1
+                    if ((result + outer) & 0x02000000) {
+                        result *= 7;
+                    } else {
+                        result /= 3;
+                    }
+                } else {
+                    result >>= 2;
+
+                    // Very deep branch 1.2.2
+                    if ((result - 0x11111111) & 0x01000000) {
+                        result += outer * 13;
+                    } else {
+                        result -= outer * 7;
+                    }
+                }
+            }
+        } else {
+            result ^= 0x87654321;
+
+            // Nested branch 2
+            if ((result * 0x6C078965) & 0x40000000) {
+                result += 0xABCDEF;
+
+                // Deep nested branch 2.1
+                if ((result ^ outer) & 0x20000000) {
+                    result *= 5;
+
+                    // Very deep branch 2.1.1
+                    if ((result + 0x99999999) & 0x10000000) {
+                        result ^= 0x55AA55AA;
+                    } else {
+                        result |= 0xAA55AA55;
+                    }
+                } else {
+                    result <<= 3;
+
+                    // Very deep branch 2.1.2
+                    if ((result * 23) & 0x08000000) {
+                        result &= 0x0F0F0F0F;
+                    } else {
+                        result ^= 0xF0F0F0F0;
+                    }
+                }
+            } else {
+                result -= 0xFEDCBA;
+
+                // Deep nested branch 2.2
+                if ((result + 0x77777777) & 0x04000000) {
+                    result ^= 0x87654321;
+
+                    // Very deep branch 2.2.1
+                    if ((result * outer) & 0x02000000) {
+                        result += 555;
+                    } else {
+                        result -= 111;
+                    }
+                } else {
+                    result >>= 1;
+
+                    // Very deep branch 2.2.2
+                    if ((result ^ 0x44444444) & 0x01000000) {
+                        result *= 11;
+                    } else {
+                        result /= 7;
+                    }
+                }
+            }
+        }
+
+        // Additional unpredictable branches based on computed value
+        if ((result & 0x1) != ((result >> 1) & 0x1)) {
+            if ((result & 0x2) != ((result >> 2) & 0x2)) {
+                if ((result & 0x4) != ((result >> 3) & 0x4)) {
+                    result ^= 0x13579BDF;
+                } else {
+                    result += 0x2468ACE0;
+                }
+            } else {
+                if ((result & 0x8) != ((result >> 4) & 0x8)) {
+                    result *= 19;
+                } else {
+                    result += outer * 29;
+                }
+            }
+        } else {
+            if ((result & 0x10) != ((result >> 5) & 0x10)) {
+                if ((result & 0x20) != ((result >> 6) & 0x20)) {
+                    result -= 0x369CF258;
+                } else {
+                    result ^= 0xC963A507;
+                }
+            } else {
+                if ((result & 0x40) != ((result >> 7) & 0x40)) {
+                    result /= 13;
+                } else {
+                    result *= 31;
+                }
+            }
+        }
+
+        // Final set of unpredictable branches
+        if (((result * 0x9E3779B9) ^ (result * 0x85EBCA6B)) & 0x80000000) {
+            if (((result + outer) * 41) & 0x40000000) {
+                result ^= 0xDEADBEEF;
+            } else {
+                result += 0xCAFEBABE;
+            }
+        } else {
+            if (((result - outer) * 43) & 0x20000000) {
+                result *= 37;
+            } else {
+                result /= 17;
+            }
+        }
+    }
+
+    return result & 0x7FFFFFFF;  // Ensure positive result
+}
+
+// Array of function pointers for all 64 test functions
+int (*test_functions[64])(int) = {
+    test0,  test1,  test2,  test3,  test4,  test5,  test6,  test7,
+    test8,  test9,  test10, test11, test12, test13, test14, test15,
+    test16, test17, test18, test19, test20, test21, test22, test23,
+    test24, test25, test26, test27, test28, test29, test30, test31,
+    test32, test33, test34, test35, test36, test37, test38, test39,
+    test40, test41, test42, test43, test44, test45, test46, test47,
+    test48, test49, test50, test51, test52, test53, test54, test55,
+    test56, test57, test58, test59, test60, test61, test62, test63
+};
+
 static inline void prefetch_by_id(int id) {
-    switch (id) {
-    case 0: __builtin_ia32_prefetchi(foo, 3); break;
-    case 1: __builtin_ia32_prefetchi(bar, 3); break;
-    case 2: __builtin_ia32_prefetchi(baz, 3); break;
-    default: break;
+    if (id >= 0 && id < 64) {
+        __builtin_ia32_prefetchi(test_functions[id], 3);
     }
 }
 
@@ -357,40 +548,57 @@ int main() {
   elevate_realtime(80);
   lock_and_prefault(8ull * 1024 * 1024);
 
-  // Prefetch distant bar function
-  _mm_prefetch(bar, _MM_HINT_IT0);
-  _mm_prefetch(foo, _MM_HINT_IT0);
-  _mm_prefetch(baz, _MM_HINT_IT0);
+
+  // Prefetch multiple test functions using PREFETCHI instruction
+  _mm_prefetch(test0, _MM_HINT_T1);
+  _mm_prefetch(test1, _MM_HINT_T1);
+  _mm_prefetch(test2, _MM_HINT_T1);
+  _mm_prefetch(test3, _MM_HINT_T1);
+  _mm_prefetch(test4, _MM_HINT_T1);
+  _mm_prefetch(test5, _MM_HINT_T1);
+  _mm_prefetch(test6, _MM_HINT_T1);
+  _mm_prefetch(test7, _MM_HINT_T1);
+  _mm_prefetch(test8, _MM_HINT_T1);
+  _mm_prefetch(test9, _MM_HINT_T1);
+  _mm_prefetch(test10, _MM_HINT_T1);
+  _mm_prefetch(test11, _MM_HINT_T1);
+  _mm_prefetch(test12, _MM_HINT_T1);
+  _mm_prefetch(test13, _MM_HINT_T1);
+  _mm_prefetch(test14, _MM_HINT_T1);
+  _mm_prefetch(test15, _MM_HINT_T1);
+  _mm_prefetch(test16, _MM_HINT_T1);
+//   for (int i = 0; i < 16; i++) {
+//     test_functions[i](i + 1);
+//   }
+
+  // Execute some complex function to create instruction cache pressure
   dummy_256_instructions(1);
-//   complex_function(1);
-  // bar(1);
-  // foo(1);
-  // baz(1);
+  complex_function(1);
+//   frontend_stress_function(1);
+//   frontend_stress_function(2);
+//   frontend_stress_function(3);
 
   // 256 NOPs to allow prefetch to complete before monitoring starts
 //   nop_delay_256();
-  // spin_loop_1000_cycles();
-  // usleep(1);
+//   spin_loop_10000_cycles();
+//   usleep(100);
 
-  // Setup perf monitoring
+  asm volatile("cpuid" ::: "rax","rbx","rcx","rdx","memory");
+  // Setup perf monitoring (but don't enable yet)
   pid_t main_tid = gettid();
   PerfGroup pg = perf_group_open(main_tid, 10);
   if (pg.leader >= 0) {
-    perf_group_enable(pg.leader);
+    perf_group_enable_all(&pg);  // Enable all counters including independent OCR events
   }
 
-  // =================ROI start====================
-
-  
   // TSC timing measurement for bar(1) - should cause TLB miss without prefetch
   unsigned lo_start, hi_start, lo_end, hi_end;
   asm volatile("cpuid" ::: "rax","rbx","rcx","rdx","memory");
   asm volatile("rdtsc" : "=a"(lo_start), "=d"(hi_start) :: "memory");
 
-  bar(1);
-  foo(1);
-  baz(1);
-
+  for (int i = 0; i < 16; i++) {
+    test_functions[i](i + 1);
+  }
 
   asm volatile("rdtscp" : "=a"(lo_end), "=d"(hi_end) :: "rcx","memory");
   asm volatile("cpuid" ::: "rax","rbx","rcx","rdx","memory");
@@ -400,13 +608,9 @@ int main() {
 
   // =================ROI end====================
 
-  // Stop perf monitoring and read results
-  if (pg.leader >= 0) {
-    perf_group_disable(pg.leader);
-  }
-
   uint64_t l1i_miss_val = 0, itlb_miss_val = 0, l2_lines_in_val = 0, l2_miss_val = 0, insn_val = 0;
   perf_group_read(&pg, &l1i_miss_val, &itlb_miss_val, &l2_lines_in_val, &l2_miss_val, &insn_val);
+
 
   // Report results
   if (pg.l1i_miss >= 0) {
@@ -434,21 +638,25 @@ int main() {
     printf("L2-lines-in.all: N/A\n");
   }
 
-  if (pg.l2_miss >= 0) {
+  // L2 instruction misses are always calculated from OCR counters (if available)
+  if (pg.ocr_ifetch_l3_hit >= 0 || pg.ocr_ifetch_local_dram >= 0) {
     double mpki = (insn_val ? (double)l2_miss_val * 1000.0 / (double)insn_val : 0.0);
     double miss_rate = (insn_val > 0) ? (double)l2_miss_val / (double)insn_val : 0.0;
-    printf("L2-misses: %llu  (MPKI=%.3f, Miss-Rate=%.4f%%)\n",
+    printf("L2-imisses: %llu  (MPKI=%.3f, Miss-Rate=%.4f%%)\n",
            (unsigned long long)l2_miss_val, mpki, miss_rate * 100.0);
   } else {
-    printf("L2-misses: N/A\n");
+    printf("L2-imisses: N/A\n");
   }
 
   if (pg.leader >= 0) {
     printf("Instructions: %llu\n", (unsigned long long)insn_val);
+    if (insn_val == 0) {
+      printf("WARNING: Instruction count is zero - measurement may not be working\n");
+    }
   }
 
   // Report timing
-  printf("bar(1) execution time: %llu cycles\n", (unsigned long long)bar_cycles);
+  printf("test functions execution time: %llu cycles\n", (unsigned long long)bar_cycles);
 
   // Cleanup
   perf_group_close(&pg);

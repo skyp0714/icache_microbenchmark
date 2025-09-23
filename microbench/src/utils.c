@@ -271,15 +271,82 @@ static int open_raw_evt(uint64_t raw_config, int group_fd) {
     return perf_event_open_sys(&pe, g_perf_tid, g_perf_cpu, group_fd, 0);
 }
 
+// Direct OCR event opening with config1 constants as independent leaders
+static int open_ocr_event_direct_leader(uint64_t config, uint64_t config1) {
+    struct perf_event_attr pe;
+    memset(&pe, 0, sizeof(pe));
+    pe.type = PERF_TYPE_RAW;
+    pe.size = sizeof(pe);
+    pe.config = config;
+    pe.config1 = config1;
+    pe.disabled = 1;
+    pe.exclude_kernel = 1;
+    pe.exclude_hv = 1;
+    pe.pinned = 1;  // Critical: Force dedicated MSR allocation
+    pe.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+
+    // Open as independent leader (group_fd = -1) to avoid MSR aliasing
+    return perf_event_open_sys(&pe, g_perf_tid, g_perf_cpu, -1, 0);
+}
+
+// Try different approaches to avoid MSR aliasing
+static int open_ocr_demand_ifetch_l3_hit() {
+    // Try OFFCORE_RESPONSE.DEMAND_CODE_RD.L3_HIT using different base event
+    // First try: Use 0x1B7 (OFFCORE_RESPONSE_0)
+    int fd = open_ocr_event_direct_leader(0x1b7, 0x3F803C0004ULL);
+    if (fd >= 0) return fd;
+
+    // Fallback: Try 0x1BB (OFFCORE_RESPONSE_1)
+    fprintf(stderr, "WARN: OFFCORE_RESPONSE_0 failed, trying OFFCORE_RESPONSE_1 for L3_HIT\n");
+    return open_ocr_event_direct_leader(0x1bb, 0x3F803C0004ULL);
+}
+
+static int open_ocr_demand_ifetch_local_dram() {
+    // Try OFFCORE_RESPONSE.DEMAND_CODE_RD.LOCAL_DRAM using different base event
+    // First try: Use 0x1BB (OFFCORE_RESPONSE_1) - different from L3_HIT
+    int fd = open_ocr_event_direct_leader(0x1bb, 0x604000004ULL);
+    if (fd >= 0) return fd;
+
+    // Fallback: Try 0x1B7 (OFFCORE_RESPONSE_0)
+    return open_ocr_event_direct_leader(0x1b7, 0x604000004ULL);
+}
+
 static int read_counter64(int fd, uint64_t* out) {
     ssize_t r = read(fd, out, sizeof(*out));
     return (r == (ssize_t)sizeof(*out)) ? 0 : -1;
 }
 
+// Read counter with scaling for multiplexing correction
+static int read_counter64_scaled(int fd, uint64_t* out) {
+    struct {
+        uint64_t value;
+        uint64_t time_enabled;
+        uint64_t time_running;
+    } data;
+
+    ssize_t r = read(fd, &data, sizeof(data));
+    if (r != (ssize_t)sizeof(data)) {
+        *out = 0;
+        return -1;
+    }
+
+    // Apply scaling: value * enabled/running
+    if (data.time_running > 0) {
+        *out = (uint64_t)((double)data.value * (double)data.time_enabled / (double)data.time_running);
+    } else {
+        *out = 0;
+    }
+
+    return 0;
+}
+
 PerfGroup perf_group_open(pid_t tid, int cpu) {
     g_perf_tid = tid;
     g_perf_cpu = cpu;
-    PerfGroup pg = { .leader = -1, .l1i_miss = -1, .itlb_miss = -1, .l2_lines_in = -1, .l2_miss = -1 };
+    PerfGroup pg = {
+        .leader = -1, .l1i_miss = -1, .itlb_miss = -1, .l2_lines_in = -1,
+        .ocr_ifetch_l3_hit = -1, .ocr_ifetch_local_dram = -1
+    };
     // Leader: INSTRUCTIONS
     int leader = open_hw_evt(PERF_COUNT_HW_INSTRUCTIONS, -1);
     if (leader < 0) {
@@ -304,15 +371,18 @@ PerfGroup perf_group_open(pid_t tid, int cpu) {
     int l2_lines_in = open_raw_evt(0x1F25, pg.leader);
     if (l2_lines_in >= 0) pg.l2_lines_in = l2_lines_in;
 
-    // L2 miss: EventSel=C6H UMask=03H (raw event 0x03C6)
-    int l2_miss = open_raw_evt(0x03C6, pg.leader);
-    if (l2_miss >= 0) pg.l2_miss = l2_miss;
+    // OCR events as independent leaders to avoid MSR aliasing
+    pg.ocr_ifetch_l3_hit = open_ocr_demand_ifetch_l3_hit();
+    pg.ocr_ifetch_local_dram = open_ocr_demand_ifetch_local_dram();
 
-    fprintf(stderr, "INFO: perf opened. members: L1I=%s, ITLB=%s, L2_lines_in=%s, L2_miss=%s\n",
+    fprintf(stderr, "INFO: perf opened. members: L1I=%s, ITLB=%s, L2_lines_in=%s\n",
             (pg.l1i_miss >= 0 ? "ok" : "N/A"),
             (pg.itlb_miss >= 0 ? "ok" : "N/A"),
-            (pg.l2_lines_in >= 0 ? "ok" : "N/A"),
-            (pg.l2_miss >= 0 ? "ok" : "N/A"));
+            (pg.l2_lines_in >= 0 ? "ok" : "N/A"));
+
+    fprintf(stderr, "INFO: OCR counters: L3_HIT=%s, LOCAL_DRAM=%s\n",
+            (pg.ocr_ifetch_l3_hit >= 0 ? "ok" : "N/A"),
+            (pg.ocr_ifetch_local_dram >= 0 ? "ok" : "N/A"));
     return pg;
 }
 
@@ -329,11 +399,54 @@ void perf_group_disable(int leader_fd) {
     }
 }
 
+// Enable all counters including independent OCR events
+void perf_group_enable_all(const PerfGroup* pg) {
+    if (pg->leader >= 0) {
+        ioctl(pg->leader, PERF_EVENT_IOC_RESET,  PERF_IOC_FLAG_GROUP);
+        ioctl(pg->leader, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP);
+    }
+    // Enable independent OCR events
+    if (pg->ocr_ifetch_l3_hit >= 0) {
+        ioctl(pg->ocr_ifetch_l3_hit, PERF_EVENT_IOC_RESET, 0);
+        ioctl(pg->ocr_ifetch_l3_hit, PERF_EVENT_IOC_ENABLE, 0);
+    }
+    if (pg->ocr_ifetch_local_dram >= 0) {
+        ioctl(pg->ocr_ifetch_local_dram, PERF_EVENT_IOC_RESET, 0);
+        ioctl(pg->ocr_ifetch_local_dram, PERF_EVENT_IOC_ENABLE, 0);
+    }
+}
+
+// Disable all counters including independent OCR events
+void perf_group_disable_all(const PerfGroup* pg) {
+    if (pg->leader >= 0) {
+        ioctl(pg->leader, PERF_EVENT_IOC_DISABLE, PERF_IOC_FLAG_GROUP);
+    }
+    // Disable independent OCR events
+    if (pg->ocr_ifetch_l3_hit >= 0) {
+        ioctl(pg->ocr_ifetch_l3_hit, PERF_EVENT_IOC_DISABLE, 0);
+    }
+    if (pg->ocr_ifetch_local_dram >= 0) {
+        ioctl(pg->ocr_ifetch_local_dram, PERF_EVENT_IOC_DISABLE, 0);
+    }
+}
+
 void perf_group_read(const PerfGroup* pg, uint64_t* l1i, uint64_t* itlb, uint64_t* l2_lines_in, uint64_t* l2_miss, uint64_t* insn) {
     if (l1i)         { *l1i         = 0; if (pg->l1i_miss     >= 0) (void)read_counter64(pg->l1i_miss,     l1i); }
     if (itlb)        { *itlb        = 0; if (pg->itlb_miss    >= 0) (void)read_counter64(pg->itlb_miss,    itlb); }
     if (l2_lines_in) { *l2_lines_in = 0; if (pg->l2_lines_in >= 0) (void)read_counter64(pg->l2_lines_in, l2_lines_in); }
-    if (l2_miss)     { *l2_miss     = 0; if (pg->l2_miss      >= 0) (void)read_counter64(pg->l2_miss,     l2_miss); }
+
+    // L2 instruction miss: Sum OCR counters (L3_HIT + LOCAL_DRAM) with scaling
+    if (l2_miss) {
+        *l2_miss = 0;
+        uint64_t ocr_l3_hit = 0, ocr_local_dram = 0;
+
+        if (pg->ocr_ifetch_l3_hit >= 0) (void)read_counter64_scaled(pg->ocr_ifetch_l3_hit, &ocr_l3_hit);
+        if (pg->ocr_ifetch_local_dram >= 0) (void)read_counter64_scaled(pg->ocr_ifetch_local_dram, &ocr_local_dram);
+
+        // Sum OCR events to get L2 instruction misses
+        *l2_miss = ocr_l3_hit + ocr_local_dram;
+    }
+
     if (insn)        { *insn        = 0; if (pg->leader       >= 0) (void)read_counter64(pg->leader,       insn); }
 }
 
@@ -342,6 +455,8 @@ void perf_group_close(PerfGroup* pg) {
     if (pg->l1i_miss     >= 0) { close(pg->l1i_miss);     pg->l1i_miss = -1; }
     if (pg->itlb_miss    >= 0) { close(pg->itlb_miss);    pg->itlb_miss = -1; }
     if (pg->l2_lines_in  >= 0) { close(pg->l2_lines_in);  pg->l2_lines_in = -1; }
-    if (pg->l2_miss      >= 0) { close(pg->l2_miss);      pg->l2_miss = -1; }
+    // Close OCR counters
+    if (pg->ocr_ifetch_l3_hit >= 0) { close(pg->ocr_ifetch_l3_hit); pg->ocr_ifetch_l3_hit = -1; }
+    if (pg->ocr_ifetch_local_dram >= 0) { close(pg->ocr_ifetch_local_dram); pg->ocr_ifetch_local_dram = -1; }
     if (pg->leader       >= 0) { close(pg->leader);       pg->leader = -1; }
 }

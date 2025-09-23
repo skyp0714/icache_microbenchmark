@@ -40,12 +40,16 @@ typedef struct PerfGroup {
     int l1i_miss;     // member
     int itlb_miss;    // member
     int l2_lines_in;  // member: L2_lines_in.all
-    int l2_miss;      // member: L2 miss counter
+    // OCR events for L2 instruction miss calculation (limited to 2 to avoid MSR aliasing)
+    int ocr_ifetch_l3_hit;    // OCR.DEMAND_CODE_RD.L3_HIT
+    int ocr_ifetch_local_dram; // OCR.DEMAND_CODE_RD.LOCAL_DRAM
 } PerfGroup;
 
 PerfGroup perf_group_open(pid_t tid, int cpu);
 void perf_group_enable(int leader_fd);
 void perf_group_disable(int leader_fd);
+void perf_group_enable_all(const PerfGroup* pg);
+void perf_group_disable_all(const PerfGroup* pg);
 void perf_group_read(const PerfGroup* pg, uint64_t* l1i, uint64_t* itlb, uint64_t* l2_lines_in, uint64_t* l2_miss, uint64_t* insn);
 void perf_group_close(PerfGroup* pg);
 

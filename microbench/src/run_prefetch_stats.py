@@ -59,9 +59,9 @@ def run_prefetch_test():
                 if match:
                     metrics['itlb_misses'] = int(match.group(1))
 
-            # Parse L2 misses
-            elif line.startswith("L2-misses:") and "MPKI=" in line:
-                match = re.search(r'L2-misses:\s*(\d+)', line)
+            # Parse L2 instruction misses
+            elif line.startswith("L2-imisses:") and "MPKI=" in line:
+                match = re.search(r'L2-imisses:\s*(\d+)', line)
                 if match:
                     metrics['l2_misses'] = int(match.group(1))
 
